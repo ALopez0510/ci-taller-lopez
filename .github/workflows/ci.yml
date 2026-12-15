@@ -1,0 +1,54 @@
+name: CI Spring Boot - López
+
+# Disparador: solo cada push a la rama main
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    name: Build, pruebas e imagen Docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. Descargar el código del repositorio
+        uses: actions/checkout@v5
+
+      - name: 2. Instalar JDK 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+
+      - name: 3. Compilar y ejecutar pruebas unitarias e integración (mvn clean verify)
+        run: mvn -B clean verify
+
+      - name: 4. Reportar resultados de las pruebas
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          print("## Resultados de las pruebas")
+          print("| Tipo | Clase | Pruebas | Fallos | Errores | Omitidas | Tiempo (s) |")
+          print("|---|---|---|---|---|---|---|")
+          for tipo, carpeta in (("Unitaria (Surefire)", "surefire-reports"), ("Integración (Failsafe)", "failsafe-reports")):
+              for f in sorted(glob.glob(f"target/{carpeta}/TEST-*.xml")):
+                  s = ET.parse(f).getroot()
+                  print(f"| {tipo} | {s.get('name')} | {s.get('tests')} | {s.get('failures')} | {s.get('errors')} | {s.get('skipped')} | {s.get('time')} |")
+          PY
+          cat "$GITHUB_STEP_SUMMARY"
+
+      - name: 5. Guardar reportes de pruebas como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportes-pruebas
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+          if-no-files-found: ignore
+
+      - name: 6. Construir la imagen Docker myapp:latest
+        run: |
+          docker build -t myapp:latest .
+          docker image ls myapp
